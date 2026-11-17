@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Dialog,
@@ -37,10 +37,31 @@ export const SubmitCandidateModal = ({ isOpen, onClose, candidateId }: Props) =>
   const [selectedJobDetail, setSelectedJobDetail] = useState<any>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [modalCandidateLoading, setModalCandidateLoading] = useState(false);
+  const [jobSearchLoading, setJobSearchLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submissionErrors, setSubmissionErrors] = useState<Record<string, string[]> | null>(null);
   const [rightTab, setRightTab] = useState<'job' | 'history'>('history');
   const errorBoxRef = useRef<HTMLDivElement>(null);
+
+  const fetchJobs = useCallback((searchTerm: string = '') => {
+    const trimmed = searchTerm.trim();
+    const query = trimmed ? `&title=${encodeURIComponent(trimmed)}` : '';
+    dispatch({
+      type: positionActions.FETCH_JOBS,
+      method: 'GET',
+      endPoint: `/api/v1/jobs/?status=open${query}`,
+      auth: true,
+      setLoading: (val: boolean) => {
+        setJobSearchLoading(val);
+        dispatch(setJobsLoading(val));
+      },
+      getResponse: (data: any) => dispatch(setJobs(data.results || [])),
+      getError: (err: any) => {
+        console.error("Failed to fetch jobs", err);
+        setJobSearchLoading(false);
+      },
+    });
+  }, [dispatch]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -62,16 +83,8 @@ export const SubmitCandidateModal = ({ isOpen, onClose, candidateId }: Props) =>
       setSelectedJobId('');
       setSynopsis('');
       setSubmissionErrors(null);
-      // Fetch all jobs for dropdown
-      dispatch({
-        type: positionActions.FETCH_JOBS,
-        method: 'GET',
-        endPoint: '/api/v1/jobs/?status=open',
-        auth: true,
-        setLoading: (val: boolean) => dispatch(setJobsLoading(val)),
-        getResponse: (data: any) => dispatch(setJobs(data.results || [])),
-        getError: (err: any) => console.error("Failed to fetch jobs", err),
-      });
+      // Fetch open jobs for dropdown
+      fetchJobs('');
 
       // Fetch candidate details
       if (candidateId) {
@@ -90,7 +103,7 @@ export const SubmitCandidateModal = ({ isOpen, onClose, candidateId }: Props) =>
       setSubmissionErrors(null);
       setSynopsis('');
     }
-  }, [isOpen, dispatch, candidateId]);
+  }, [isOpen, dispatch, candidateId, fetchJobs]);
 
   useEffect(() => {
     if (selectedJobId) {
@@ -156,18 +169,28 @@ export const SubmitCandidateModal = ({ isOpen, onClose, candidateId }: Props) =>
     });
   };
 
-  const jobOptions = jobs.map((job: any) => {
-    const parts = [
-      job.location && `📍 ${job.location}`,
-      job.priority && `Priority: ${job.priority.charAt(0).toUpperCase() + job.priority.slice(1)}`,
-      job.client_name && `Client: ${job.client_name}`,
-    ].filter(Boolean).join('  •  ');
-    return {
-      value: job.id,
-      label: `${job.title} ${job.client_name ? `(${job.client_name})` : (job.client?.name ? `(${job.client.name})` : '')}`,
-      description: parts || undefined,
-    };
-  });
+  const jobOptions = useMemo(() => {
+    let list = Array.isArray(jobs) ? [...jobs] : [];
+    if (selectedJobDetail && !list.some((j: any) => String(j.id) === String(selectedJobDetail.id))) {
+      list = [selectedJobDetail, ...list];
+    }
+    return list.map((job: any) => {
+      const parts = [
+        job.location && `📍 ${job.location}`,
+        job.priority && `Priority: ${job.priority.charAt(0).toUpperCase() + job.priority.slice(1)}`,
+        job.client_name && `Client: ${job.client_name}`,
+      ].filter(Boolean).join('  •  ');
+      return {
+        value: String(job.id),
+        label: `${job.title} ${job.client_name ? `(${job.client_name})` : (job.client?.name ? `(${job.client.name})` : '')}`,
+        description: parts || undefined,
+      };
+    });
+  }, [jobs, selectedJobDetail]);
+
+  const selectedJobLabel = selectedJobDetail
+    ? `${selectedJobDetail.title} ${selectedJobDetail.client_name ? `(${selectedJobDetail.client_name})` : (selectedJobDetail.client?.name ? `(${selectedJobDetail.client.name})` : '')}`
+    : undefined;
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -202,9 +225,11 @@ export const SubmitCandidateModal = ({ isOpen, onClose, candidateId }: Props) =>
                      setSelectedJobId(val);
                      setSubmissionErrors(null);
                    }}
-                   placeholder={jobsLoading ? "Loading jobs..." : "Select a job..."}
-                   disabled={submitting || jobsLoading}
-                   loading={jobsLoading}
+                   onSearchChange={fetchJobs}
+                   selectedLabel={selectedJobLabel}
+                   placeholder={jobsLoading || jobSearchLoading ? "Loading jobs..." : "Select a job..."}
+                   disabled={submitting}
+                   loading={jobsLoading || jobSearchLoading}
                  />
               </div>
 
