@@ -10,6 +10,50 @@ import { theme } from '@/config/theme';
 import { toast } from 'sonner';
 import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
 
+const getApplicationApprovalMeta = (app: {
+  manager_review_status?: string;
+  interview_schedule?: { manager_approval_status?: string } | null;
+}) => {
+  const reviewStatus = app.manager_review_status?.toLowerCase();
+  const interviewStatus =
+    app.interview_schedule?.manager_approval_status?.toLowerCase();
+
+  const isPending =
+    reviewStatus === 'pending' || interviewStatus === 'pending';
+  const isRejected =
+    !isPending &&
+    (reviewStatus === 'rejected' || interviewStatus === 'rejected');
+  const isApproved =
+    !isPending &&
+    !isRejected &&
+    (reviewStatus === 'accepted' ||
+      reviewStatus === 'approved' ||
+      interviewStatus === 'approved');
+
+  const label =
+    interviewStatus === 'pending' && reviewStatus !== 'pending'
+      ? 'Interview Pending'
+      : interviewStatus === 'rejected' && reviewStatus !== 'rejected'
+        ? 'Interview Rejected'
+        : interviewStatus === 'approved' && reviewStatus === 'accepted'
+          ? 'Interview Approved'
+          : app.manager_review_status || 'Pending';
+
+  const color = isPending
+    ? theme.warning
+    : isApproved
+      ? theme.success
+      : theme.destructive;
+
+  const background = isPending
+    ? theme.warningSoft
+    : isApproved
+      ? theme.successSoft
+      : theme.destructiveSoft;
+
+  return { isPending, isApproved, isRejected, label, color, background };
+};
+
 const ApprovalQueueListPage = () => {
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
@@ -245,27 +289,22 @@ const ApprovalQueueListPage = () => {
                               >
                                 {app.candidate_name}
                               </h3>
-                              <Badge
-                                variant="outline"
-                                className="capitalize"
-                                style={{
-                                  color:
-                                    app.manager_review_status === 'pending'
-                                      ? theme.warning
-                                      : app.manager_review_status === 'accepted' || app.manager_review_status === 'approved'
-                                        ? theme.success
-                                        : theme.destructive,
-                                  background:
-                                    app.manager_review_status === 'pending'
-                                      ? theme.warningSoft
-                                      : app.manager_review_status === 'accepted' || app.manager_review_status === 'approved'
-                                        ? theme.successSoft
-                                        : theme.destructiveSoft,
-                                  border: 0,
-                                }}
-                              >
-                                {app.manager_review_status}
-                              </Badge>
+                              {(() => {
+                                const approvalMeta = getApplicationApprovalMeta(app);
+                                return (
+                                  <Badge
+                                    variant="outline"
+                                    className="capitalize"
+                                    style={{
+                                      color: approvalMeta.color,
+                                      background: approvalMeta.background,
+                                      border: 0,
+                                    }}
+                                  >
+                                    {approvalMeta.label}
+                                  </Badge>
+                                );
+                              })()}
                             </div>
 
                             <div
@@ -468,9 +507,31 @@ const ApprovalQueueListPage = () => {
                   {/* Interview Schedule */}
                   {app.interview_schedule && (
                     <div className="mt-4 p-4 rounded-xl border bg-primary/5 border-primary/20">
-                      <div className="flex items-center gap-2 mb-3">
+                      <div className="flex flex-wrap items-center gap-2 mb-3">
                         <CalendarClock className="size-4 text-primary" />
                         <span className="text-sm font-bold text-primary">Interview Scheduled</span>
+                        {app.interview_schedule.manager_approval_status && (
+                          <Badge
+                            variant="outline"
+                            className="capitalize text-xs font-semibold border-0"
+                            style={{
+                              color:
+                                app.interview_schedule.manager_approval_status?.toLowerCase() === 'approved'
+                                  ? theme.success
+                                  : app.interview_schedule.manager_approval_status?.toLowerCase() === 'rejected'
+                                    ? theme.destructive
+                                    : theme.warning,
+                              background:
+                                app.interview_schedule.manager_approval_status?.toLowerCase() === 'approved'
+                                  ? theme.successSoft
+                                  : app.interview_schedule.manager_approval_status?.toLowerCase() === 'rejected'
+                                    ? theme.destructiveSoft
+                                    : theme.warningSoft,
+                            }}
+                          >
+                            {app.interview_schedule.manager_approval_status}
+                          </Badge>
+                        )}
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                         <div>

@@ -35,11 +35,12 @@ import {
   Download,
   Bell,
   AlertCircle,
+  XCircle,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { setApplicationDetail } from "@/redux/slices/approvalSlice";
 import { ReviewActionModal } from "./components/ReviewActionModal";
-import { approvalActions, candidateActions } from "@/redux/actions";
+import { approvalActions, candidateActions, positionActions } from "@/redux/actions";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -98,6 +99,50 @@ interface TrackerPreviewData {
   tracker_preview: Record<string, any>[];
   columns: string[];
 }
+
+const getApplicationApprovalMeta = (app: {
+  manager_review_status?: string;
+  interview_schedule?: { manager_approval_status?: string } | null;
+}) => {
+  const reviewStatus = app.manager_review_status?.toLowerCase();
+  const interviewStatus =
+    app.interview_schedule?.manager_approval_status?.toLowerCase();
+
+  const isPending =
+    reviewStatus === "pending" || interviewStatus === "pending";
+  const isRejected =
+    !isPending &&
+    (reviewStatus === "rejected" || interviewStatus === "rejected");
+  const isApproved =
+    !isPending &&
+    !isRejected &&
+    (reviewStatus === "accepted" ||
+      reviewStatus === "approved" ||
+      interviewStatus === "approved");
+
+  const label =
+    interviewStatus === "pending" && reviewStatus !== "pending"
+      ? "Interview Pending"
+      : interviewStatus === "rejected" && reviewStatus !== "rejected"
+        ? "Interview Rejected"
+        : interviewStatus === "approved" && reviewStatus === "accepted"
+          ? "Interview Approved"
+          : app.manager_review_status || "Pending";
+
+  const color = isPending
+    ? theme.warning
+    : isApproved
+      ? theme.success
+      : theme.destructive;
+
+  const background = isPending
+    ? theme.warningSoft
+    : isApproved
+      ? theme.successSoft
+      : theme.destructiveSoft;
+
+  return { isPending, isApproved, isRejected, label, color, background };
+};
 
 const ApprovalDetailPage = () => {
   const { applicationId: jobId } = useParams();
@@ -183,6 +228,49 @@ const ApprovalDetailPage = () => {
   const [sendingReminder, setSendingReminder] = useState(false);
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
 
+  // Interview Schedule Approval State
+  const [interviewReviewLoading, setInterviewReviewLoading] = useState<
+    Record<string, "approved" | "rejected" | null>
+  >({});
+
+  const handleInterviewScheduleReview = (
+    app: Application,
+    status: "approved" | "rejected",
+  ) => {
+    setInterviewReviewLoading((prev) => ({ ...prev, [app.id]: status }));
+
+    dispatch({
+      type: positionActions.APPROVE_INTERVIEW_SCHEDULE,
+      method: "POST",
+      endPoint: `/api/v1/candidates/applications/${app.id}/approve-interview-schedule/`,
+      auth: true,
+      body: { status },
+      setLoading: () => {},
+      getResponse: () => {
+        setInterviewReviewLoading((prev) => ({ ...prev, [app.id]: null }));
+        toast.success(
+          <div className="flex flex-col gap-0.5">
+            <span className="font-semibold">{app.candidate_name}</span>
+            <span className="text-sm opacity-80">
+              Interview schedule{" "}
+              {status === "approved" ? "approved" : "rejected"}
+            </span>
+          </div>,
+        );
+        fetchDetail();
+      },
+      getError: (err: any) => {
+        setInterviewReviewLoading((prev) => ({ ...prev, [app.id]: null }));
+        const errorData = err?.response?.data;
+        toast.error(
+          `Failed to ${status === "approved" ? "approve" : "reject"} schedule: ${
+            errorData?.message || errorData?.detail || "Unknown error"
+          }`,
+        );
+      },
+    });
+  };
+
   const handleFetchPastJobs = (appId: string, candidateName: string) => {
     setPastJobsModalOpen(true);
     setPastJobsLoading(true);
@@ -219,11 +307,13 @@ const ApprovalDetailPage = () => {
           if (res && res.length > 0) {
             const group = res[0];
             setJobTitle(group.job_title);
-            // Sort applications so pending ones are first
+            // Sort applications so pending ones (profile or interview schedule) are first
             if (group.applications && Array.isArray(group.applications)) {
               group.applications.sort((a, b) => {
-                if (a.manager_review_status === "pending" && b.manager_review_status !== "pending") return -1;
-                if (a.manager_review_status !== "pending" && b.manager_review_status === "pending") return 1;
+                const aPending = getApplicationApprovalMeta(a).isPending;
+                const bPending = getApplicationApprovalMeta(b).isPending;
+                if (aPending && !bPending) return -1;
+                if (!aPending && bPending) return 1;
                 return 0;
               });
             }
@@ -989,27 +1079,22 @@ const handleBulkReview = (status: "accepted" | "rejected") => {
                       >
                         {app.candidate_name}
                       </h3>
-                      <Badge
-                        variant="outline"
-                        className="capitalize"
-                        style={{
-                          color:
-                            app.manager_review_status === "pending"
-                              ? theme.warning
-                              : app.manager_review_status === "accepted"
-                                ? theme.success
-                                : theme.destructive,
-                          background:
-                            app.manager_review_status === "pending"
-                              ? theme.warningSoft
-                              : app.manager_review_status === "accepted"
-                                ? theme.successSoft
-                                : theme.destructiveSoft,
-                          border: 0,
-                        }}
-                      >
-                        {app.manager_review_status}
-                      </Badge>
+                      {(() => {
+                        const approvalMeta = getApplicationApprovalMeta(app);
+                        return (
+                          <Badge
+                            variant="outline"
+                            className="capitalize"
+                            style={{
+                              color: approvalMeta.color,
+                              background: approvalMeta.background,
+                              border: 0,
+                            }}
+                          >
+                            {approvalMeta.label}
+                          </Badge>
+                        );
+                      })()}
                     </div>
 
                     <div
@@ -1250,9 +1335,85 @@ const handleBulkReview = (status: "accepted" | "rejected") => {
                 {/* Interview Schedule */}
                 {app.interview_schedule && (
                   <div className="mt-4 p-4 rounded-xl border bg-primary/5 border-primary/20">
-                    <div className="flex items-center gap-2 mb-3">
-                      <CalendarClock className="size-4 text-primary" />
-                      <span className="text-sm font-bold text-primary">Interview Scheduled</span>
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                      <div className="flex items-center gap-2">
+                        <CalendarClock className="size-4 text-primary" />
+                        <span className="text-sm font-bold text-primary">
+                          Interview Scheduled
+                        </span>
+                        {app.interview_schedule.manager_approval_status && (
+                          <Badge
+                            variant="outline"
+                            className="capitalize text-xs font-semibold border-0"
+                            style={{
+                              color:
+                                app.interview_schedule.manager_approval_status?.toLowerCase() ===
+                                "approved"
+                                  ? theme.success
+                                  : app.interview_schedule.manager_approval_status?.toLowerCase() ===
+                                      "rejected"
+                                    ? theme.destructive
+                                    : theme.warning,
+                              background:
+                                app.interview_schedule.manager_approval_status?.toLowerCase() ===
+                                "approved"
+                                  ? theme.successSoft
+                                  : app.interview_schedule.manager_approval_status?.toLowerCase() ===
+                                      "rejected"
+                                    ? theme.destructiveSoft
+                                    : theme.warningSoft,
+                            }}
+                          >
+                            {app.interview_schedule.manager_approval_status}
+                          </Badge>
+                        )}
+                      </div>
+
+                      {!isRecruiter &&
+                        app.interview_schedule.manager_approval_status?.toLowerCase() ===
+                          "pending" && (
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 text-xs gap-1.5"
+                              disabled={Boolean(interviewReviewLoading[app.id])}
+                              onClick={() =>
+                                handleInterviewScheduleReview(app, "rejected")
+                              }
+                              style={{
+                                borderColor: theme.destructive + "50",
+                                color: theme.destructive,
+                              }}
+                            >
+                              {interviewReviewLoading[app.id] === "rejected" ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <XCircle className="size-3.5" />
+                              )}
+                              Reject Schedule
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="h-8 text-xs gap-1.5"
+                              disabled={Boolean(interviewReviewLoading[app.id])}
+                              onClick={() =>
+                                handleInterviewScheduleReview(app, "approved")
+                              }
+                              style={{
+                                background: theme.success,
+                                color: "#fff",
+                              }}
+                            >
+                              {interviewReviewLoading[app.id] === "approved" ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="size-3.5" />
+                              )}
+                              Approve Schedule
+                            </Button>
+                          </div>
+                        )}
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                       <div>
@@ -1277,6 +1438,14 @@ const handleBulkReview = (status: "accepted" | "rejected") => {
                         </div>
                       </div>
                     </div>
+                    {app.interview_schedule.notes && (
+                      <div className="mt-3 pt-3 border-t border-primary/15 text-xs text-muted-foreground">
+                        <span className="font-semibold text-foreground mr-1.5">
+                          Schedule Notes:
+                        </span>
+                        {app.interview_schedule.notes}
+                      </div>
+                    )}
                   </div>
                 )}
 
